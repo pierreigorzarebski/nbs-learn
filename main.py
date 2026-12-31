@@ -7,20 +7,7 @@ from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
 from cards import Library, intervals
-from desktop import (
-    ACCENT,
-    CARD,
-    INK,
-    LINE,
-    MUTED,
-    Window,
-    button,
-    data_directory,
-    entry,
-    label,
-    row,
-    table,
-)
+from desktop import Window, button, colors, data_directory, entry, label, row, table
 
 
 class Learn(Window):
@@ -34,6 +21,7 @@ class Learn(Window):
         for widget in self.body.winfo_children():
             widget.destroy()
         self.unbind("<space>")
+        self.unbind("<<AppearanceChanged>>")
 
     def home(self):
         self.clear()
@@ -52,31 +40,38 @@ class Learn(Window):
             self.home()
 
         selection.bind("<<ComboboxSelected>>", select)
-        button(bar, "+  New card", self.edit, primary=True).pack(side="right")
+
         cards = self.library.cards(self.deck)
         now = datetime.now().isoformat()
         due = [card for card in cards if card["due"] <= now]
-        panel = row(self.body, CARD, pady=(0, 16))
-        message = f"{len(due)} due for review" if cards else "Start your first deck"
-        label(panel, message, 17, bold=True).pack(side="left", padx=18, pady=18)
+        button(bar, "+  New card", self.edit, primary=not cards).pack(side="right")
+        panel = row(self.body, colors.surface, pady=(0, 20))
+        if due:
+            message = "1 card due" if len(due) == 1 else f"{len(due)} cards due"
+        else:
+            message = "All caught up" if cards else "Start your first deck"
+        label(panel, message, 18, bold=True).pack(side="left", padx=18, pady=20)
         if cards:
             button(
                 panel,
-                "Review" if due else "Refresh",
+                "Start review   →" if due else "Refresh",
                 lambda: self.study(due[0]) if due else self.home(),
                 primary=bool(due),
-            ).pack(side="right", padx=14)
+            ).pack(side="right", padx=18)
         else:
-            label(panel, "Add a question or import a CSV.", color=MUTED).pack(
+            label(panel, "Add a question or import a CSV.", color=colors.muted).pack(
                 side="right", padx=18
             )
-
         footer = row(self.body, side="bottom", pady=(16, 0))
         button(footer, "Import CSV", lambda: self.transfer(True)).pack(side="left")
         button(footer, "Export all", lambda: self.transfer(False)).pack(
             side="left", padx=8
         )
-        label(footer, f"{len(cards)} cards", color=MUTED).pack(side="right")
+        label(
+            footer,
+            "1 card" if len(cards) == 1 else f"{len(cards)} cards",
+            color=colors.muted,
+        ).pack(side="right")
         tree = table(self.body, [("Question", 380), ("Deck", 140), ("Due", 150)])
         for i, card in enumerate(cards):
             due_text = (
@@ -130,16 +125,17 @@ class Learn(Window):
             box = tk.Text(
                 self.body,
                 height=3,
+                insertbackground=colors.text,
                 relief="flat",
                 wrap="word",
                 padx=12,
                 pady=8,
-                fg=INK,
-                bg=CARD,
+                fg=colors.text,
+                bg=colors.surface,
                 font=("Segoe UI", 12),
                 undo=True,
-                highlightbackground=LINE,
-                highlightcolor=ACCENT,
+                highlightbackground=colors.border,
+                highlightcolor=colors.focus,
                 highlightthickness=1,
             )
             box.pack(fill="both", expand=True)
@@ -179,14 +175,14 @@ class Learn(Window):
     def study(self, card):
         self.clear()
         top = row(self.body, pady=(0, 16))
-        label(top, card["deck"], 12, bold=True, color=ACCENT).pack(side="left")
+        label(top, card["deck"], 12, bold=True, color=colors.focus).pack(side="left")
         button(top, "End review", self.home).pack(side="right")
         actions = row(self.body, side="bottom", pady=(18, 0))
         page = tk.Text(
             self.body,
             wrap="word",
-            bg=CARD,
-            fg=INK,
+            bg=colors.surface,
+            fg=colors.text,
             relief="flat",
             padx=22,
             pady=20,
@@ -209,7 +205,12 @@ class Learn(Window):
             self.unbind("<space>")
             show.destroy()
             page.configure(state="normal")
-            page.tag_configure("answer", foreground=ACCENT)
+
+            def recolor(_=None):
+                page.tag_configure("answer", foreground=colors.positive)
+
+            recolor()
+            self.bind("<<AppearanceChanged>>", recolor)
             page.insert("end", "\n\n" + card["back"], "answer")
             page.see("end")
             page.configure(state="disabled")

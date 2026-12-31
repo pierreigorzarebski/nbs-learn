@@ -1,27 +1,50 @@
-"""Small Tk building blocks. Vendored so each NBS tool runs on its own."""
+"""Reusable NBS controls. Copy with artwork.py to keep a fork self-contained."""
 
-import base64
 import ctypes
 import os
 import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
+from types import SimpleNamespace
 
-PAPER = "#F5F5EF"
-CARD = "#FFFFFF"
-INK = "#162F30"
-MUTED = "#506867"
-ACCENT = "#006D59"
-MINT = "#D5F3DD"
-LINE = "#DCE4DE"
-WARN = "#A63421"
+from artwork import ICON, TOKENS, WORDMARKS
+
 FONT = "Segoe UI"
+BASE = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "NBS"
+PREFERENCE = BASE / "appearance.txt"
+brand = SimpleNamespace(**TOKENS["base"])
+
+
+def appearance():
+    override = os.environ.get("NBS_THEME")
+    if override in ("dark", "light"):
+        return override
+    try:
+        mode = PREFERENCE.read_text(encoding="ascii").strip()
+        if mode in ("light", "dark"):
+            return mode
+    except (OSError, UnicodeError):
+        pass
+    if sys.platform == "win32":
+        import winreg
+
+        try:
+            path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+                if not winreg.QueryValueEx(key, "AppsUseLightTheme")[0]:
+                    return "dark"
+        except OSError:
+            pass
+    return "light"
+
+
+# Keep a single object so importing modules can read the colors after a live switch.
+colors = SimpleNamespace(**TOKENS[appearance()])
 
 
 def data_directory(app: str) -> Path:
-    base = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share"))
-    path = base / "NBS" / "data" / app
+    path = BASE / "data" / app
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -32,11 +55,11 @@ def row(parent, bg=None, **layout):
     return frame
 
 
-def label(parent, text="", size=10, *, color=INK, bold=False, **options):
+def label(parent, text="", size=10, *, color=None, bold=False, **options):
     return tk.Label(
         parent,
         text=text,
-        fg=color,
+        fg=color or colors.text,
         bg=parent["bg"],
         font=(FONT, size, "bold" if bold else "normal"),
         bd=0,
@@ -47,54 +70,63 @@ def label(parent, text="", size=10, *, color=INK, bold=False, **options):
 
 
 def button(parent, title, action, *, primary=False):
-    bg, fg = (ACCENT, CARD) if primary else (LINE, INK)
+    bg = brand.signal if primary else colors.control
     widget = tk.Button(
         parent,
         text=title,
         command=action,
         bg=bg,
-        fg=fg,
-        activebackground=MINT,
-        activeforeground=INK,
+        fg=brand.graphite if primary else colors.text,
+        activebackground=brand.signal_pressed if primary else colors.hover,
+        activeforeground=brand.graphite if primary else colors.text,
         cursor="hand2",
         relief="flat",
         bd=0,
-        padx=14,
-        pady=8,
+        padx=16,
+        pady=7,
         font=(FONT, 10, "bold"),
+        highlightthickness=2,
+        highlightbackground=parent["bg"],
+        highlightcolor=colors.focus,
     )
-    widget.bind(
-        "<Enter>", lambda _: widget.configure(bg="#005347" if primary else "#C7DCD1")
-    )
-    widget.bind("<Leave>", lambda _: widget.configure(bg=bg))
+
+    def paint(hover):
+        if primary:
+            color = brand.signal_hover if hover else brand.signal
+        else:
+            color = colors.hover if hover else colors.control
+        widget.configure(bg=color)
+
+    widget.bind("<Enter>", lambda _: paint(True))
+    widget.bind("<Leave>", lambda _: paint(False))
+    widget.bind("<Return>", lambda _: widget.invoke())
     return widget
 
 
 def entry(parent, variable, width=20):
-    field = tk.Entry(
+    return tk.Entry(
         parent,
         textvariable=variable,
         width=width,
         relief="flat",
-        highlightthickness=1,
-        highlightbackground=LINE,
-        highlightcolor=ACCENT,
+        highlightthickness=2,
+        highlightbackground=colors.border,
+        highlightcolor=colors.focus,
         font=(FONT, 11),
-        fg=INK,
-        bg=CARD,
-        insertbackground=INK,
+        fg=colors.text,
+        bg=colors.surface,
+        insertbackground=colors.text,
     )
-    return field
 
 
 def table(parent, columns, *, height=8):
-    frame = tk.Frame(parent, bg=LINE, padx=1, pady=1)
+    frame = tk.Frame(parent, bg=colors.border, padx=1, pady=1)
     frame.pack(fill="both", expand=True)
     tree = ttk.Treeview(
         frame,
         columns=[key for key, _ in columns],
         show="headings",
-        selectmode="extended",
+        selectmode="browse",
         height=height,
     )
     for name, width in columns:
@@ -108,59 +140,152 @@ def table(parent, columns, *, height=8):
 
 
 class Window(tk.Tk):
-    """Use point-based fonts and size the window relative to display scaling."""
+    """Common header and theme. Preserve form contents and focus during switches."""
 
     def __init__(self, title, subtitle, width=800, height=550):
         if sys.platform == "win32":
             ctypes.windll.user32.SetProcessDPIAware()
         super().__init__()
         self.title("NBS " + title)
-        self.configure(bg=PAPER)
-        scale = self.winfo_fpixels("1i") / 96
-        w = min(int(width * scale), self.winfo_screenwidth() - 48)
-        h = min(int(height * scale), self.winfo_screenheight() - 92)
+        self.configure(bg=colors.canvas)
+        self.scale = self.winfo_fpixels("1i") / 96
+        w = min(int(width * self.scale), self.winfo_screenwidth() - 48)
+        h = min(int(height * self.scale), self.winfo_screenheight() - 92)
         self.geometry(f"{w}x{h}")
         self.minsize(
-            min(w, int(width * scale * 0.88)), min(h, int(height * scale * 0.94))
+            min(w, int(width * self.scale * 0.88)),
+            min(h, int(height * self.scale * 0.94)),
         )
-        self.iconphoto(True, tk.PhotoImage(data=base64.b64decode(ICON)))
+        self.iconphoto(True, tk.PhotoImage(data=ICON))
         self.option_add("*Font", (FONT, 10))
-        style = ttk.Style(self)
-        style.theme_use("clam")
-        style.configure(
+        self.style = ttk.Style(self)
+        self.style.theme_use("clam")
+        header = row(self, brand.graphite)
+        width = min(WORDMARKS, key=lambda n: abs(n - 62 * self.scale))
+        self.logo = tk.PhotoImage(data=WORDMARKS[width])
+        label(header, image=self.logo).pack(side="left", padx=(24, 14), pady=20)
+        tk.Frame(header, bg="#484B4E", width=1, height=24).pack(side="left")
+        label(header, title, 14, bold=True, color=brand.header_text).pack(
+            side="left", padx=14
+        )
+        self.theme_button = tk.Button(
+            header,
+            command=self.switch_theme,
+            relief="flat",
+            bd=0,
+            font=(FONT, 10),
+            cursor="hand2",
+            bg=brand.graphite,
+            fg=brand.header_text,
+            activebackground="#393D41",
+            activeforeground=brand.header_text,
+            padx=10,
+            pady=4,
+        )
+        self.theme_button.pack(side="right", padx=(8, 14))
+        label(header, subtitle, color=brand.header_muted).pack(side="right", padx=10)
+        self.body = tk.Frame(self, bg=colors.canvas)
+        self.body.pack(fill="both", expand=True, padx=24, pady=22)
+        self.restyle()
+
+    def restyle(self):
+        c = colors
+        self.theme_button.config(
+            text="Light mode" if c.canvas == TOKENS["dark"]["canvas"] else "Dark mode"
+        )
+        self.style.configure(
+            ".",
+            background=c.canvas,
+            foreground=c.text,
+            bordercolor=c.border,
+            lightcolor=c.border,
+            darkcolor=c.border,
+            arrowcolor=c.muted,
+            troughcolor=c.canvas,
+            focuscolor=c.focus,
+        )
+        self.style.configure(
             "Treeview",
-            background=CARD,
-            fieldbackground=CARD,
-            rowheight=int(scale * 34),
-            foreground=INK,
+            background=c.surface,
+            fieldbackground=c.surface,
+            rowheight=int(self.scale * 40),
+            foreground=c.text,
             borderwidth=0,
             font=(FONT, 10),
         )
-        style.map(
-            "Treeview", background=[("selected", MINT)], foreground=[("selected", INK)]
+        self.style.configure("Treeview.Item", padding=(10, 0))
+        self.style.map(
+            "Treeview",
+            background=[("selected", c.selected)],
+            foreground=[("selected", c.text)],
         )
-        style.configure(
+        self.style.configure(
             "Treeview.Heading",
-            padding=(6, 8),
+            padding=(10, 9),
             relief="flat",
-            background=LINE,
-            foreground=INK,
+            background=c.control,
+            foreground=c.muted,
             font=(FONT, 10, "bold"),
         )
-        header = row(self, INK)
-        label(header, "NBS", 13, bold=True, color="#A3F2B7").pack(
-            side="left", padx=(24, 12), pady=19
+        self.style.map("Treeview.Heading", background=[("active", c.hover)])
+        self.style.map(
+            "Vertical.TScrollbar",
+            background=[("active", c.hover), ("!active", c.control)],
         )
-        label(header, title, 15, bold=True, color=CARD).pack(side="left")
-        label(header, subtitle, color="#C4D8D2").pack(side="right", padx=24)
-        self.body = tk.Frame(self, bg=PAPER)
-        self.body.pack(fill="both", expand=True, padx=24, pady=20)
+        self.style.configure("TCombobox", padding=(9, 6))
+        self.style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", c.surface)],
+            background=[("readonly", c.surface)],
+            foreground=[("readonly", c.text)],
+            selectbackground=[("readonly", c.surface)],
+            selectforeground=[("readonly", c.text)],
+        )
+        self.style.map("TCheckbutton", background=[("active", c.canvas)])
+        self.option_add("*TCombobox*Listbox.background", c.surface)
+        self.option_add("*TCombobox*Listbox.foreground", c.text)
+
+    def switch_theme(self):
+        mode = "light" if colors.canvas == TOKENS["dark"]["canvas"] else "dark"
+        try:
+            BASE.mkdir(parents=True, exist_ok=True)
+            PREFERENCE.write_text(mode, encoding="ascii")
+        except OSError:
+            pass  # The current session can still switch themes on a read-only profile.
+        replacement = {value: TOKENS[mode][key] for key, value in vars(colors).items()}
+        vars(colors).update(TOKENS[mode])
+
+        def repaint(widget):
+            if not isinstance(widget, ttk.Widget):
+                for key in (
+                    "background",
+                    "foreground",
+                    "activebackground",
+                    "activeforeground",
+                    "highlightbackground",
+                    "highlightcolor",
+                    "insertbackground",
+                ):
+                    if key not in widget.keys():
+                        continue
+                    if (
+                        isinstance(widget, tk.Button)
+                        and widget["background"] in (brand.signal, brand.signal_hover)
+                        and "foreground" in key
+                    ):
+                        continue
+                    value = str(widget[key]).upper()
+                    if value in replacement:
+                        widget[key] = replacement[value]
+            for child in widget.winfo_children():
+                repaint(child)
+
+        self.configure(bg=colors.canvas)
+        repaint(self.body)
+        self.restyle()
+        self.event_generate("<<AppearanceChanged>>")
 
     def run(self):
         if "--smoke-test" in sys.argv:
             self.after(500, self.destroy)
         self.mainloop()
-
-
-# Embedded for zipapp compatibility. No extraction or network access on startup.
-ICON = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEdklEQVR4nMVXXWgcVRT+7s9sZjazsU1MKq0/aasElW4sRbBVUCoVBaUmdB8KAUV8EBShIH3RNxVB3wSfREigoJASKPpW2qpFXxRSVm21P7aNbdBGqW02O5udmXvl3Jndnd1k1900bQ8MO7Nzz3zfOfc7957LQJbLCUxOhn1DW9cLR78Jjd0ANgGwADDcmGkAPoDfwXAo9NjH//w2PVvBZJWbgS2P7IZgnzDON0ApaE1+q2eMMYBzaKUuI9SvX/npxCHCNtGty2afh7S+NMBKhWCMr0LkjaahtWKcCyKCwH/hr3z+K9b/0KN3QZbznPP+GFysMnADDR0SCaXUHIJUVjLp72NS9usgqAOnlDG+NAlKqWhWmxgXfCmmouBjJ8YEBcoJE/4+CaZHoZSO014FD/wAZa9MD7GOGLGH3W0bkOU0Qv8VrxWjd4Y7M/cpOwUrJZMkeISpRyU0BjU0awTvW9+LTcMbEfphVQ2cM/zy3a8oLZQgpKgjQffSktjy3MPm17zTgEwJXPh5BlcuzkHWSLD4/aAEYzIZBaV90Vs04G989BoWgoUoYqXhCBtHp77BZ/snkO5JVwkQaRUq2OkuvPTeGDJ3dCNQofHJSBefvjuOmVOXkLEt6DCROcZkHXhjFgicUlqZ16Iq4onRHTifv4DDE8fQ05dBGIT1UzBfNJmi/4kAX8MQlIOoDJfTDJoYORBw3SU5vEIRe94awQPbNkdgDaLjvMFH8KbgLQk0IxWGyszly++PIZ1Jm0y1Avg/4x07cG5EeM/Q3dj7dg6LRaoU3DoCZFQBhX8LeHxkO54eexKFq4Vl678d4x2NZvWZqOnhfnjz3opI8E7AVaCi1ZGIMFT1QKVHZbkSPfC2RmlACIHivIfD40dhdVlRicV6uHdoQ00PMdl2TbY7kPYAx7Vx5MDXyPS62Ln3KVy/et3oYf5aATtGHsPcH3+jVPDM+xC19aGV8fa5RpmgveCLDw7i4qkZOK5jVkDKBO0bz766Cz139pjlu92p4B3hm/VeoFQoYfydAyiXyiYDRIymhKy6D7RpHB0aRexkHJw7cR6TH06ZaTFbdBxwp50UxwqM1vnMWhfHPv8Wxw9+D3eNW7cn3HQCZJRyOx3r4WRND7eOgNYQloBXKGEioYdVmwKttYmo8UoaPaczDs5OJ/QQLPVpRUo2Ayc1u9I1+zmVGZVV2faX9IlGD72kh+PYmB3ErtxOeKpkegICd4ULK2U1JcEGssN+sisiIL/sY919A3hw+5BpJqgvpLKmD04fyZvVj0glfYiI3d2Fbc9srfWsFEjKwukfz2L2zGy0giaJaB2wgeHhM4zxzZVerfJBAqbWLGpKa32p020v2y2btkwpsykZn3g8kUg51JTWgWsar7U6J6HZFATfj0RbbqYgJWHZdDKrt2ZKJx8i5q51W7fl0WBlNpdAT932gwmfO/nDnxz6FToumWOT1rSi6JsBXQEnLMKMsHM5QWc07YcvauAyk1KwG2nymhh9k75NGIRFmNXD6e08nv8HSBlyVoVDbFsAAAAASUVORK5CYII="
